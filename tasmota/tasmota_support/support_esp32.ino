@@ -32,6 +32,7 @@ extern "C" {
 }
 #include "esp_system.h"
 #include "esp_flash.h"
+#include "esp_memory_utils.h"
 
 #include "bootloader_common.h"
 
@@ -151,7 +152,7 @@ void SettingsErase(uint8_t type) {
   // cal_data - SDK PHY calibration data as documented in esp_phy_init.h
   // qpc      - Tasmota Quick Power Cycle state
   // main     - Tasmota Settings data
-  int32_t r1, r2, r3 = 0;
+  int32_t r1, r2, r3, r4 = 0;
   switch (type) {
     case 0:               // Reset 2 = Erase all flash from program end to end of physical flash
     case 2:               // Reset 5, 6 = Erase all flash from program end to end of physical flash excluding filesystem
@@ -180,8 +181,9 @@ void SettingsErase(uint8_t type) {
 //      AddLog(LOG_LEVEL_DEBUG, PSTR(D_LOG_APPLICATION D_ERASE " Tasmota (%d,%d) and PHY data (%d)"), r1, r2, r3);
 #ifdef USE_UFILESYS
       r3 = TfsDeleteFile(TASM_FILE_SETTINGS);
+      r4 = TfsDeleteFile(TASM_FILE_SETTINGS_LKG);  // Remove LastKnownGood too
 #endif
-      AddLog(LOG_LEVEL_DEBUG, PSTR(D_LOG_APPLICATION D_ERASE " Tasmota data (%d,%d,%d)"), r1, r2, r3);
+      AddLog(LOG_LEVEL_DEBUG, PSTR(D_LOG_APPLICATION D_ERASE " Tasmota data (%d,%d,%d,%d)"), r1, r2, r3, r4);
       break;
   }
 }
@@ -640,8 +642,23 @@ void *special_calloc(size_t num, size_t size) {
 }
 
 // Variants for IRAM heap, which need all accesses to be 32 bits aligned
+// Returns a block only if it lands in IRAM that is not byte-accessible (i.e. not counted in heap_free),
+// otherwise returns NULL so that the caller keeps its data where it is (PSRAM or DRAM)
 void *special_malloc32(uint32_t size) {
-  return heap_caps_malloc(size, MALLOC_CAP_32BIT);
+#ifdef CONFIG_IDF_TARGET_ESP32
+  // ESP32 has a dedicated 32 bits only IRAM heap tried first, but when it is full
+  // MALLOC_CAP_32BIT falls back to DRAM then PSRAM, which we reject
+  void *ptr = heap_caps_malloc(size, MALLOC_CAP_32BIT);
+  if (ptr && esp_ptr_byte_accessible(ptr)) {
+    heap_caps_free(ptr);
+    ptr = nullptr;
+  }
+  return ptr;
+#else
+  // Other targets (S2, S3, C2, C3, C5, C6, P4...) have unified D/IRAM:
+  // MALLOC_CAP_32BIT would allocate from the main internal heap
+  return nullptr;
+#endif
 }
 
 float CpuTemperature(void) {
