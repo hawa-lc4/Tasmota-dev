@@ -113,7 +113,23 @@ class Matter_Plugin_Sensor_Pressure : Matter_Plugin_Sensor
   # This must be overriden.
   # This allows to convert the raw sensor value to the target one, typically int
   def pre_value(val)
-    return val != nil ? int(val) : nil
+    if val == nil   return nil  end
+    # Tasmota sensor drivers report pressure in mmHg or inHg when SetOption24 is set
+    # (SetOption139 selects inHg). Matter MeasuredValue is 10 x kPa, i.e. hPa,
+    # so convert back to hPa (same factors as `ConvertHgToHpa()` in support.ino).
+    # Zigbee values are reported in hPa and are not converted.
+    var unit = self.PRESSURE_HPA
+    if self.BRIDGE || self.mqtt_remote
+      unit = self.pressure_unit                 # from `PressureUnit` in remote Status 10
+    elif !self.ZIGBEE
+      if tasmota.get_option(24) == 1            # SetOption24: mmHg or inHg instead of hPa
+        unit = (tasmota.get_option(139) == 1) ? self.PRESSURE_INHG : self.PRESSURE_MMHG
+      end
+    end
+    if   unit == self.PRESSURE_MMHG   val = val * 1.3332239
+    elif unit == self.PRESSURE_INHG   val = val * 33.86389
+    end
+    return int(val)
   end
 
   #############################################################
@@ -135,11 +151,11 @@ class Matter_Plugin_Sensor_Pressure : Matter_Plugin_Sensor
     # ====================================================================================================
     if   cluster == 0x0403              # ========== Pressure Measurement 2.4 p.98 ==========
       if   attribute == 0x0000          #  ---------- MeasuredValue / i16 ----------
-        return tlv_solo.set_or_nil(0x01 #-TLV.I2-#, int(self.shadow_value))
+        return tlv_solo.set_or_nil(0x02 #-TLV.I4-#, int(self.shadow_value))
       elif attribute == 0x0001          #  ---------- MinMeasuredValue / i16 ----------
-        return tlv_solo.set(0x01 #-TLV.I2-#, 500)  # 500 hPA
+        return tlv_solo.set(0x02 #-TLV.I4-#, 500)  # 500 hPA
       elif attribute == 0x0002          #  ---------- MaxMeasuredValue / i16 ----------
-        return tlv_solo.set(0x01 #-TLV.I2-#, 1500)  # 1500 hPA
+        return tlv_solo.set(0x02 #-TLV.I4-#, 1500)  # 1500 hPA
       end
 
     end
